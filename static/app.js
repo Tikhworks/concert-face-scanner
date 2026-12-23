@@ -678,19 +678,35 @@ $("btnAddMatchAsRef").onclick = async () => {
   toast("Лицо добавлено в образцы профиля!");
 };
 
-// ---------- Video Select Modal ----------
+// ---------- Video Select & YouTube Download Modal ----------
+
+let ytPollTimer = null;
+
+function switchVideoModalTab(tab) {
+  const isYt = tab === "youtube";
+  $("videoSelectForm").classList.toggle("hidden", isYt);
+  $("youtubeDownloadForm").classList.toggle("hidden", !isYt);
+  $("btnTabLocalVideo").className = isYt ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary";
+  $("btnTabYoutube").className = isYt ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost";
+}
+
+$("btnTabLocalVideo").onclick = () => switchVideoModalTab("local");
+$("btnTabYoutube").onclick = () => switchVideoModalTab("youtube");
 
 async function openVideoModal() {
   $("videoModal").classList.remove("hidden");
   try {
-    const data = await api("/api/videos/local-files");
-    $("btnBrowseVideo").classList.toggle("hidden", !data.can_browse);
+    const [filesData, ytData] = await Promise.all([
+      api("/api/videos/local-files"),
+      api("/api/youtube/status").catch(() => null),
+    ]);
+    $("btnBrowseVideo").classList.toggle("hidden", !filesData.can_browse);
     const wrap = $("localVideosWrap");
     const list = $("localVideosList");
-    if (data.files && data.files.length) {
+    if (filesData.files && filesData.files.length) {
       wrap.classList.remove("hidden");
       list.innerHTML = "";
-      data.files.forEach((f) => {
+      filesData.files.forEach((f) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-ghost btn-sm";
@@ -706,8 +722,80 @@ async function openVideoModal() {
     } else {
       wrap.classList.add("hidden");
     }
+
+    if (ytData && ytData.download && ytData.download.running) {
+      switchVideoModalTab("youtube");
+      renderYtDownload(ytData.download);
+      startYtPolling();
+    }
   } catch (_) {}
 }
+
+function renderYtDownload(st) {
+  if (!st) return;
+  const running = !!st.running;
+  $("ytProgressBox").classList.remove("hidden");
+  $("btnYtStart").disabled = running;
+  $("btnYtCancel").classList.toggle("hidden", !running);
+  $("ytStatusText").textContent = st.status_text || "";
+  $("ytPercent").textContent = `${Number(st.percent || 0).toFixed(1)}%`;
+  $("ytBarFill").style.width = `${Math.min(100, Number(st.percent || 0)).toFixed(1)}%`;
+  $("ytTotal").textContent = st.total || "—";
+  $("ytSpeed").textContent = st.speed || "—";
+  $("ytEta").textContent = st.eta || "—";
+
+  const errEl = $("ytError");
+  if (st.error) {
+    errEl.textContent = st.error;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.classList.add("hidden");
+  }
+
+  if (!running && st.video) {
+    state.activeVideo = st.video;
+    renderVideoHeader();
+    toast("Видео скачано и подключено!");
+    setTimeout(() => $("videoModal").classList.add("hidden"), 900);
+  }
+}
+
+function startYtPolling() {
+  clearInterval(ytPollTimer);
+  ytPollTimer = setInterval(async () => {
+    try {
+      const res = await api("/api/youtube/status");
+      renderYtDownload(res.download);
+      if (!res.download.running) {
+        clearInterval(ytPollTimer);
+      }
+    } catch (_) {}
+  }, 1200);
+}
+
+$("youtubeDownloadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api("/api/youtube/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: $("ytUrlInput").value,
+        quality: $("ytQualitySelect").value,
+      }),
+    });
+    renderYtDownload(res.download);
+    startYtPolling();
+    toast("Загрузка с YouTube запущена!");
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+$("btnYtCancel").onclick = async () => {
+  await api("/api/youtube/cancel", { method: "POST" });
+  toast("Отменяю загрузку...");
+};
 
 $("btnVideoModal").onclick = openVideoModal;
 $("btnCloseVideoModal").onclick = () => $("videoModal").classList.add("hidden");

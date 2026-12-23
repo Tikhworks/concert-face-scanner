@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from database import CROPS_DIR, REFS_DIR, Database
+from downloader import QUALITY_FORMATS, YouTubeDownloader
 from face_engine import FaceEngine, make_face_crop
 from scanner import SCAN_PRESETS, VideoScanner, extract_frame_bgr, probe_video
 
@@ -30,6 +31,22 @@ app = FastAPI(title="Concert Face Scanner")
 db = Database()
 engine = FaceEngine(use_coreml=True)
 scanner = VideoScanner(db, engine)
+
+
+def _register_downloaded_video(file_path: str, youtube_url: str) -> Dict[str, Any]:
+    info = probe_video(file_path)
+    return db.upsert_video(
+        path=file_path,
+        title=Path(file_path).stem,
+        duration=info["duration"],
+        width=info["width"],
+        height=info["height"],
+        fps=info["fps"],
+        youtube_url=youtube_url,
+    )
+
+
+yt_downloader = YouTubeDownloader(on_complete=_register_downloaded_video)
 
 # Short-lived cache for faces detected in interactive frame-picker
 _temp_frame_faces: Dict[str, Dict[str, Any]] = {}
@@ -61,6 +78,11 @@ _bootstrap_default_video()
 class VideoSelectReq(BaseModel):
     path: str
     youtube_url: str = ""
+
+
+class YouTubeDownloadReq(BaseModel):
+    url: str
+    quality: str = "1080p"
 
 
 class PersonCreateReq(BaseModel):
@@ -257,6 +279,25 @@ def select_video(req: VideoSelectReq):
         youtube_url=req.youtube_url.strip(),
     )
     return video
+
+
+@app.post("/api/youtube/download")
+def youtube_download_start(req: YouTubeDownloadReq):
+    res = yt_downloader.start(url=req.url, quality=req.quality)
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return {"ok": True, "download": yt_downloader.get_status()}
+
+
+@app.get("/api/youtube/status")
+def youtube_download_status():
+    return {"download": yt_downloader.get_status()}
+
+
+@app.post("/api/youtube/cancel")
+def youtube_download_cancel():
+    yt_downloader.cancel()
+    return {"ok": True, "download": yt_downloader.get_status()}
 
 
 @app.delete("/api/videos/{video_id}/faces")

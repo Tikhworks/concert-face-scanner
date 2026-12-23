@@ -253,14 +253,19 @@
     </div>
   </div>
 
-  <!-- VIDEO SELECT MODAL -->
+  <!-- VIDEO SELECT / YOUTUBE MODAL -->
   <div id="videoModal" class="modal hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-content">
       <div class="modal-header">
-        <h3>Выбрать локальное видео</h3>
+        <h3>Выбрать или скачать видео</h3>
         <button class="btn-close" id="btnCloseVideoModal">✕</button>
       </div>
+      <div class="inspect-tabs" style="margin-bottom: 14px;">
+        <button type="button" class="btn btn-sm btn-primary" id="btnTabLocalVideo">Локальный файл</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btnTabYoutube">Скачать с YouTube</button>
+      </div>
+
       <form id="videoSelectForm" class="stack-form">
         <label>
           <span>Путь к файлу видео</span>
@@ -278,6 +283,41 @@
           <input type="text" id="videoYtInput" placeholder="https://www.youtube.com/watch?v=..." />
         </label>
         <button type="submit" class="btn btn-primary">Открыть видео</button>
+      </form>
+
+      <form id="youtubeDownloadForm" class="stack-form hidden">
+        <label>
+          <span>Ссылка на видео YouTube</span>
+          <input type="text" id="ytUrlInput" placeholder="https://www.youtube.com/watch?v=..." required />
+        </label>
+        <label>
+          <span>Качество</span>
+          <select id="ytQualitySelect">
+            <option value="1080p" selected>1080p Full HD (рекомендуется)</option>
+            <option value="1440p">1440p 2K</option>
+            <option value="2160p">2160p 4K (большой файл)</option>
+            <option value="720p">720p HD (быстрее)</option>
+          </select>
+        </label>
+        <div style="display:flex;gap:10px;">
+          <button type="submit" id="btnYtStart" class="btn btn-primary" style="flex:1;">Скачать в Загрузки</button>
+          <button type="button" id="btnYtCancel" class="btn btn-danger hidden">Отмена</button>
+        </div>
+        <div id="ytProgressBox" class="progress-box hidden">
+          <div class="progress-top">
+            <span id="ytStatusText">Подготовка...</span>
+            <span id="ytPercent">0%</span>
+          </div>
+          <div class="progress-bar">
+            <div id="ytBarFill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-meta">
+            <span>Размер: <strong id="ytTotal">—</strong></span>
+            <span>Скорость: <strong id="ytSpeed">—</strong></span>
+            <span>Осталось: <strong id="ytEta">—</strong></span>
+          </div>
+          <div id="ytError" class="error-banner hidden"></div>
+        </div>
       </form>
     </div>
   </div>
