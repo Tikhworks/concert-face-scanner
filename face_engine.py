@@ -41,6 +41,10 @@ def _build_session(model_path: Path, use_coreml: bool = True) -> ort.InferenceSe
                 {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"},
             )
         )
+    if "CUDAExecutionProvider" in available:
+        providers.append("CUDAExecutionProvider")
+    if "DmlExecutionProvider" in available:
+        providers.append("DmlExecutionProvider")
     providers.append("CPUExecutionProvider")
     try:
         return ort.InferenceSession(str(model_path), sess_options=opts, providers=providers)

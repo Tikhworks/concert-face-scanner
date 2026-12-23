@@ -44,6 +44,12 @@ cd concert-face-scanner
 brew install ffmpeg
 ```
 
+**Windows (winget):**
+```powershell
+winget install Gyan.FFmpeg
+```
+*(После установки перезапустите терминал, чтобы `ffmpeg` появился в `PATH`.)*
+
 **Ubuntu / Debian:**
 ```bash
 sudo apt update && sudo apt install -y ffmpeg unzip curl
@@ -51,6 +57,7 @@ sudo apt update && sudo apt install -y ffmpeg unzip curl
 
 ### 3. Установите Python-зависимости
 
+**macOS / Linux:**
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
@@ -58,20 +65,38 @@ pip install -U pip
 pip install -r requirements.txt
 ```
 
+**Windows (PowerShell / cmd):**
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -U pip
+pip install -r requirements.txt
+```
+*(Опционально для ускорения на видеокарте Windows: вместо `onnxruntime` можно поставить `onnxruntime-directml` для любых GPU NVIDIA/AMD/Intel или `onnxruntime-gpu` для NVIDIA CUDA.)*
+
 ### 4. Скачайте ONNX-модели (SCRFD + ArcFace)
 
+Работает одинаково на **Windows, macOS и Linux**:
+
 ```bash
-chmod +x scripts/download_models.sh run.sh
-./scripts/download_models.sh
+python scripts/download_models.py
 ```
 
 Скрипт скачает `det_10g.onnx` и `w600k_r50.onnx` из официального релиза InsightFace `buffalo_l` в папку `models/`.
 
 ### 5. Запустите веб-интерфейс
 
+**macOS / Linux:**
 ```bash
+chmod +x run.sh
 ./run.sh
 ```
+
+**Windows:**
+```powershell
+run.bat
+```
+*(или просто двойным кликом по `run.bat`)*
 
 Откройте в браузере: **http://127.0.0.1:8765**
 

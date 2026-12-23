@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import shutil
 import subprocess
 import threading
@@ -14,8 +15,25 @@ import numpy as np
 from database import CROPS_DIR, Database
 from face_engine import FaceEngine, make_face_crop
 
-FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-FFPROBE_BIN = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+
+def _find_bin(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    hb = Path("/opt/homebrew/bin") / name
+    if hb.exists():
+        return str(hb)
+    return name
+
+
+def _hwaccel_args() -> List[str]:
+    if platform.system() == "Darwin":
+        return ["-hwaccel", "videotoolbox"]
+    return ["-hwaccel", "auto"]
+
+
+FFMPEG_BIN = _find_bin("ffmpeg")
+FFPROBE_BIN = _find_bin("ffprobe")
 
 SCAN_PRESETS = {
     "fast": {
@@ -79,13 +97,13 @@ def extract_frame_bgr(video_path: str, timestamp_sec: float, max_width: Optional
     vf = []
     if max_width:
         vf.append(f"scale='min({max_width},iw)':-2")
+    hw = _hwaccel_args()
     cmd = [
         FFMPEG_BIN,
         "-hide_banner",
         "-loglevel",
         "error",
-        "-hwaccel",
-        "videotoolbox",
+        *hw,
         "-ss",
         f"{max(0.0, timestamp_sec):.3f}",
         "-i",
@@ -99,8 +117,22 @@ def extract_frame_bgr(video_path: str, timestamp_sec: float, max_width: Optional
     try:
         data = subprocess.check_output(cmd, timeout=20)
     except Exception:
-        # Retry without hwaccel if videotoolbox fails on some codec
-        cmd_sw = [c for c in cmd if c not in ("-hwaccel", "videotoolbox")]
+        # Retry with software decoding if hardware acceleration fails
+        cmd_sw = [
+            FFMPEG_BIN,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{max(0.0, timestamp_sec):.3f}",
+            "-i",
+            video_path,
+            "-frames:v",
+            "1",
+        ]
+        if vf:
+            cmd_sw += ["-vf", ",".join(vf)]
+        cmd_sw += ["-f", "image2pipe", "-vcodec", "png", "-"]
         data = subprocess.check_output(cmd_sw, timeout=20)
     arr = np.frombuffer(data, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -235,8 +267,7 @@ class VideoScanner:
             "-hide_banner",
             "-loglevel",
             "error",
-            "-hwaccel",
-            "videotoolbox",
+            *_hwaccel_args(),
             "-ss",
             f"{start_sec:.3f}",
             "-i",

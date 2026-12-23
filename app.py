@@ -195,26 +195,47 @@ def list_local_video_files():
         except OSError:
             continue
     found.sort(key=lambda x: -x["mtime"])
-    return {"files": found[:30], "can_browse": platform.system() == "Darwin"}
+    return {"files": found[:30], "can_browse": platform.system() in ("Darwin", "Windows")}
 
 
 @app.post("/api/videos/browse")
 def browse_video_file():
-    if platform.system() != "Darwin":
-        raise HTTPException(
-            status_code=400,
-            detail="Системный диалог выбора файла поддерживается на macOS. Укажите путь вручную или выберите из списка ниже.",
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        script = (
+            'POSIX path of (choose file with prompt "Выберите видеофайл концерта" '
+            'of type {"public.movie", "public.mpeg-4", "mp4", "mkv", "mov", "webm"})'
         )
-    script = (
-        'POSIX path of (choose file with prompt "Выберите видеофайл концерта" '
-        'of type {"public.movie", "public.mpeg-4", "mp4", "mkv", "mov", "webm"})'
+        try:
+            out = subprocess.check_output(
+                ["osascript", "-e", script], stderr=subprocess.STDOUT, timeout=120
+            )
+            return {"path": out.decode("utf-8").strip()}
+        except subprocess.CalledProcessError:
+            return {"path": ""}
+
+    if sys_name == "Windows":
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$f = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$f.Filter = 'Video Files|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v|All Files|*.*'; "
+            "$f.Title = 'Выберите видеофайл концерта'; "
+            "if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.FileName) }"
+        )
+        try:
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                stderr=subprocess.STDOUT,
+                timeout=120,
+            )
+            return {"path": out.decode("utf-8", errors="ignore").strip()}
+        except Exception:
+            return {"path": ""}
+
+    raise HTTPException(
+        status_code=400,
+        detail="Системный диалог выбора файла поддерживается на macOS и Windows. Укажите путь вручную или выберите из списка ниже.",
     )
-    try:
-        out = subprocess.check_output(["osascript", "-e", script], stderr=subprocess.STDOUT, timeout=120)
-        chosen = out.decode("utf-8").strip()
-        return {"path": chosen}
-    except subprocess.CalledProcessError:
-        return {"path": ""}
 
 
 @app.post("/api/videos/select")
