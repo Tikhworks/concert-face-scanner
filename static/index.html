@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Concert Face Scanner — Поиск лиц на концерте</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>Concert Face Scanner</h1>
+        <div id="videoMeta" class="video-meta">Загрузка видео...</div>
+      </div>
+    </div>
+    <div class="top-stats">
+      <div class="stat-pill">
+        <span class="stat-label">Лиц в базе</span>
+        <strong id="statTotalFaces">0</strong>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Просканировано</span>
+        <strong id="statScanned">00:00:00</strong>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="btnVideoModal">Выбрать видео</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="persons">1. Кого ищем</button>
+    <button class="tab" data-tab="scan">2. Сканирование <span id="scanBadge" class="badge hidden">LIVE</span></button>
+    <button class="tab" data-tab="search">3. Поиск совпадений</button>
+    <button class="tab" data-tab="gallery">4. Все лица</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: PERSONS -->
+    <section id="tab-persons" class="tab-panel active">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2>Профили (Вы и родственники)</h2>
+          </div>
+          <form id="addPersonForm" class="inline-form">
+            <input type="text" id="newPersonName" placeholder="Имя (например: Я, Мама, Брат)" required />
+            <button type="submit" class="btn btn-primary">+ Добавить</button>
+          </form>
+          <div id="personsList" class="persons-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Выбрать лицо прямо из кадра видео</h2>
+          </div>
+          <p class="hint">
+            Если вы знаете таймкод, где точно попали в кадр (например, <code>06:40</code> или <code>400</code> сек), откройте этот кадр и кликните по своему лицу — оно сразу добавится как образец.
+          </p>
+          <div class="inline-form">
+            <input type="text" id="pickerTime" value="06:40" placeholder="ММ:СС или секунды" />
+            <select id="pickerTargetPerson"></select>
+            <button id="btnGrabFrame" class="btn btn-primary">Открыть кадр</button>
+          </div>
+          <div class="picker-step-row">
+            <button class="btn btn-ghost btn-sm" data-step="-5">-5с</button>
+            <button class="btn btn-ghost btn-sm" data-step="-1">-1с</button>
+            <button class="btn btn-ghost btn-sm" data-step="1">+1с</button>
+            <button class="btn btn-ghost btn-sm" data-step="5">+5с</button>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="pickerTiled" checked />
+              Режим толпы (2x2 тайлы)
+            </label>
+          </div>
+          <div id="pickerFrameWrap" class="frame-stage hidden">
+            <div class="frame-canvas-wrap">
+              <img id="pickerImg" alt="Кадр видео" />
+              <div id="pickerOverlay" class="bbox-overlay"></div>
+            </div>
+            <div id="pickerFacesStrip" class="picker-faces-strip"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SCAN -->
+    <section id="tab-scan" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Сканирование концерта</h2>
+          <div class="header-actions">
+            <button id="btnResumeTime" class="btn btn-ghost btn-sm">Продолжить с последней позиции</button>
+            <button id="btnClearFaces" class="btn btn-danger-ghost btn-sm">Очистить базу лиц</button>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label>
+            <span>Режим качества</span>
+            <select id="scanPreset"></select>
+          </label>
+          <label>
+            <span>Интервал кадров (сек)</span>
+            <select id="scanInterval">
+              <option value="0.5">0.5 сек (очень подробно)</option>
+              <option value="1" selected>1.0 сек (рекомендуется)</option>
+              <option value="2">2.0 сек (в 2 раза быстрее)</option>
+              <option value="3">3.0 сек (быстрый обзор)</option>
+            </select>
+          </label>
+          <label>
+            <span>Начало (ЧЧ:ММ:СС или сек)</span>
+            <input type="text" id="scanStart" value="00:00:00" />
+          </label>
+          <label>
+            <span>Конец (пусто = до конца)</span>
+            <input type="text" id="scanEnd" placeholder="03:05:37" />
+          </label>
+          <label>
+            <span>Порог детекции лиц</span>
+            <input type="number" id="scanDetThresh" value="0.50" min="0.25" max="0.90" step="0.05" />
+          </label>
+          <label>
+            <span>Порог live-совпадений</span>
+            <input type="number" id="scanLiveThresh" value="0.38" min="0.20" max="0.80" step="0.02" />
+          </label>
+        </div>
+
+        <div class="scan-controls">
+          <button id="btnStartScan" class="btn btn-primary btn-lg">Запустить сканирование</button>
+          <button id="btnStopScan" class="btn btn-danger btn-lg hidden">Остановить</button>
+        </div>
+
+        <div id="scanProgressBox" class="progress-box">
+          <div class="progress-top">
+            <span id="scanStatusText">Готов к сканированию</span>
+            <span id="scanPercent">0%</span>
+          </div>
+          <div class="progress-bar">
+            <div id="scanBarFill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-meta">
+            <span>Позиция: <strong id="scanPos">00:00:00</strong></span>
+            <span>Кадров: <strong id="scanFrames">0</strong></span>
+            <span>Найдено лиц: <strong id="scanFaces">0</strong></span>
+            <span>Скорость: <strong id="scanFps">0</strong> кадр/с</span>
+            <span>Осталось: <strong id="scanEta">—</strong></span>
+          </div>
+          <div id="scanError" class="error-banner hidden"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Найденные совпадения в реальном времени</h2>
+        </div>
+        <div id="liveMatchesGrid" class="matches-grid">
+          <div class="empty-state">Здесь появятся совпадения с добавленными профилями во время сканирования.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SEARCH -->
+    <section id="tab-search" class="tab-panel">
+      <div class="card">
+        <div class="search-toolbar">
+          <label>
+            <span>Искать человека</span>
+            <select id="searchPerson"></select>
+          </label>
+          <label class="slider-label">
+            <span>Сходство ≥ <strong id="searchThreshVal">0.38</strong></span>
+            <input type="range" id="searchThresh" min="0.22" max="0.72" step="0.01" value="0.38" />
+          </label>
+          <label>
+            <span>Сортировка</span>
+            <select id="searchSort">
+              <option value="similarity">По сходству (лучшие сверху)</option>
+              <option value="time">По хронологии концерта</option>
+            </select>
+          </label>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="searchGrouped" checked />
+            Группировать по эпизодам
+          </label>
+          <button id="btnRunSearch" class="btn btn-primary">Найти</button>
+        </div>
+        <div id="searchSummary" class="search-summary"></div>
+        <div id="searchResults" class="matches-grid">
+          <div class="empty-state">Выберите профиль и нажмите «Найти» — поиск по проиндексированным лицам мгновенный.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: GALLERY -->
+    <section id="tab-gallery" class="tab-panel">
+      <div class="card">
+        <div class="search-toolbar">
+          <label>
+            <span>С (ЧЧ:ММ:СС)</span>
+            <input type="text" id="galStart" placeholder="00:00:00" />
+          </label>
+          <label>
+            <span>По (ЧЧ:ММ:СС)</span>
+            <input type="text" id="galEnd" placeholder="03:05:37" />
+          </label>
+          <button id="btnLoadGallery" class="btn btn-primary">Показать</button>
+          <div class="pager">
+            <button id="btnGalPrev" class="btn btn-ghost btn-sm">← Назад</button>
+            <span id="galPageInfo">0 / 0</span>
+            <button id="btnGalNext" class="btn btn-ghost btn-sm">Вперёд →</button>
+          </div>
+        </div>
+        <div id="galleryGrid" class="matches-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MATCH INSPECTOR MODAL -->
+  <div id="inspectModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="inspectTitle">Момент 00:00:00</h3>
+          <div id="inspectSub" class="video-meta"></div>
+        </div>
+        <button class="btn-close" id="btnCloseInspect">✕</button>
+      </div>
+      <div class="inspect-body">
+        <div class="inspect-tabs">
+          <button class="btn btn-sm btn-primary" id="btnModeFrame">Стоп-кадр с рамкой</button>
+          <button class="btn btn-sm btn-ghost" id="btnModeVideo">Воспроизвести видео</button>
+          <a id="btnYoutubeLink" class="btn btn-sm btn-ghost" target="_blank" rel="noopener">Открыть на YouTube ↗</a>
+        </div>
+        <div id="inspectFrameBox" class="inspect-media">
+          <img id="inspectFrameImg" alt="Полный кадр" />
+        </div>
+        <div id="inspectVideoBox" class="inspect-media hidden">
+          <video id="inspectVideo" controls preload="metadata"></video>
+        </div>
+        <div class="inspect-footer">
+          <img id="inspectCropImg" class="inspect-crop" alt="Лицо" />
+          <div class="inspect-actions">
+            <button id="btnFindSimilarFace" class="btn btn-primary">Найти похожие на это лицо</button>
+            <div class="inline-form compact">
+              <select id="inspectAddPersonSelect"></select>
+              <button id="btnAddMatchAsRef" class="btn btn-ghost">Добавить как образец</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VIDEO SELECT MODAL -->
+  <div id="videoModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Выбрать локальное видео</h3>
+        <button class="btn-close" id="btnCloseVideoModal">✕</button>
+      </div>
+      <form id="videoSelectForm" class="stack-form">
+        <label>
+          <span>Путь к файлу видео</span>
+          <input type="text" id="videoPathInput" required />
+        </label>
+        <label>
+          <span>Ссылка на YouTube (опционально, для быстрых переходов по таймкоду)</span>
+          <input type="text" id="videoYtInput" placeholder="https://www.youtube.com/watch?v=..." />
+        </label>
+        <button type="submit" class="btn btn-primary">Открыть видео</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

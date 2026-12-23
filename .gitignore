@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local data (indexed face crops, reference photos, SQLite DB)
+data/
+
+# Large ONNX models (download via scripts/download_models.sh)
+models/*.onnx
+models/*.zip
+
+# Secrets & local configs
+.env
+cloudflared.yml
+
+# OS
+.DS_Store
+Thumbs.db
