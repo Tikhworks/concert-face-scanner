@@ -28,6 +28,16 @@ DEFAULT_VIDEO_PATH = os.getenv("CONCERT_VIDEO_PATH", "").strip()
 DEFAULT_YOUTUBE_URL = os.getenv("CONCERT_YOUTUBE_URL", "").strip()
 
 app = FastAPI(title="Concert Face Scanner")
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 db = Database()
 engine = FaceEngine(use_coreml=True)
 scanner = VideoScanner(db, engine)
