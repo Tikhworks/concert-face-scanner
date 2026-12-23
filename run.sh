@@ -10,6 +10,9 @@ if [ -f .env ]; then
   set +a
 fi
 
+HOST="${HOST:-127.0.0.1}"
+PORT="${PORT:-8765}"
+
 if [ -n "${CONCERT_PYTHON:-}" ]; then
   PY="$CONCERT_PYTHON"
 elif [ -x ".venv/bin/python" ]; then
@@ -20,4 +23,4 @@ else
   PY="python3"
 fi
 
-exec "$PY" serve.py
+exec "$PY" -m uvicorn app:app --host "$HOST" --port "$PORT"

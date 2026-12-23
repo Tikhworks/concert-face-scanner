@@ -680,10 +680,50 @@ $("btnAddMatchAsRef").onclick = async () => {
 
 // ---------- Video Select Modal ----------
 
-$("btnVideoModal").onclick = () => $("videoModal").classList.remove("hidden");
+async function openVideoModal() {
+  $("videoModal").classList.remove("hidden");
+  try {
+    const data = await api("/api/videos/local-files");
+    $("btnBrowseVideo").classList.toggle("hidden", !data.can_browse);
+    const wrap = $("localVideosWrap");
+    const list = $("localVideosList");
+    if (data.files && data.files.length) {
+      wrap.classList.remove("hidden");
+      list.innerHTML = "";
+      data.files.forEach((f) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-ghost btn-sm";
+        btn.style.justifyContent = "space-between";
+        btn.style.width = "100%";
+        const sizeLabel = f.size_mb >= 1024 ? `${(f.size_mb / 1024).toFixed(1)} ГБ` : `${f.size_mb} МБ`;
+        btn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span><span class="video-meta">${f.folder} • ${sizeLabel}</span>`;
+        btn.onclick = () => {
+          $("videoPathInput").value = f.path;
+        };
+        list.appendChild(btn);
+      });
+    } else {
+      wrap.classList.add("hidden");
+    }
+  } catch (_) {}
+}
+
+$("btnVideoModal").onclick = openVideoModal;
 $("btnCloseVideoModal").onclick = () => $("videoModal").classList.add("hidden");
 $("videoModal").querySelector(".modal-backdrop").onclick = () =>
   $("videoModal").classList.add("hidden");
+
+$("btnBrowseVideo").onclick = async () => {
+  try {
+    const res = await api("/api/videos/browse", { method: "POST" });
+    if (res.path) {
+      $("videoPathInput").value = res.path;
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+};
 
 $("videoSelectForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -705,4 +745,8 @@ $("videoSelectForm").addEventListener("submit", async (e) => {
   }
 });
 
-loadBootstrap().catch((err) => toast(`Ошибка загрузки: ${err.message}`));
+loadBootstrap()
+  .then(() => {
+    if (!state.activeVideo) openVideoModal();
+  })
+  .catch((err) => toast(`Ошибка загрузки: ${err.message}`));

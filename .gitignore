@@ -12,9 +12,8 @@ data/
 models/*.onnx
 models/*.zip
 
-# Secrets & local configs
+# Local env
 .env
-cloudflared.yml
 
 # OS
 .DS_Store

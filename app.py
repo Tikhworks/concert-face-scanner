@@ -1,7 +1,9 @@
 import base64
 import io
 import os
+import platform
 import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -162,6 +164,57 @@ def get_bootstrap():
         "presets": SCAN_PRESETS,
         "scan": scanner.get_status(),
     }
+
+
+@app.get("/api/videos/local-files")
+def list_local_video_files():
+    exts = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v"}
+    search_dirs = [
+        Path.home() / "Downloads",
+        Path.home() / "Movies",
+        Path.home() / "Videos",
+        Path.home() / "Desktop",
+    ]
+    found = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in d.iterdir():
+                if p.is_file() and p.suffix.lower() in exts:
+                    st = p.stat()
+                    found.append(
+                        {
+                            "name": p.name,
+                            "path": str(p),
+                            "folder": d.name,
+                            "size_mb": round(st.st_size / (1024 * 1024), 1),
+                            "mtime": st.st_mtime,
+                        }
+                    )
+        except OSError:
+            continue
+    found.sort(key=lambda x: -x["mtime"])
+    return {"files": found[:30], "can_browse": platform.system() == "Darwin"}
+
+
+@app.post("/api/videos/browse")
+def browse_video_file():
+    if platform.system() != "Darwin":
+        raise HTTPException(
+            status_code=400,
+            detail="Системный диалог выбора файла поддерживается на macOS. Укажите путь вручную или выберите из списка ниже.",
+        )
+    script = (
+        'POSIX path of (choose file with prompt "Выберите видеофайл концерта" '
+        'of type {"public.movie", "public.mpeg-4", "mp4", "mkv", "mov", "webm"})'
+    )
+    try:
+        out = subprocess.check_output(["osascript", "-e", script], stderr=subprocess.STDOUT, timeout=120)
+        chosen = out.decode("utf-8").strip()
+        return {"path": chosen}
+    except subprocess.CalledProcessError:
+        return {"path": ""}
 
 
 @app.post("/api/videos/select")
@@ -572,310 +625,6 @@ def serve_ref(filename: str):
     if not p.exists():
         raise HTTPException(status_code=404)
     return FileResponse(p, media_type="image/jpeg")
-
-
-# ---------- Public Read-Only Finder API (Privacy-First, In-Memory Only) ----------
-
-_public_query_cache: Dict[str, Dict[str, Any]] = {}
-
-
-def _cleanup_public_cache():
-    now = time.time()
-    expired = [k for k, v in _public_query_cache.items() if now - v["ts"] > 900]
-    for k in expired:
-        _public_query_cache.pop(k, None)
-    if len(_public_query_cache) > 200:
-        oldest = sorted(_public_query_cache.items(), key=lambda kv: kv[1]["ts"])[:50]
-        for k, _ in oldest:
-            _public_query_cache.pop(k, None)
-
-
-def _get_public_video() -> Dict[str, Any]:
-    videos = db.list_videos()
-    if not videos:
-        raise HTTPException(status_code=404, detail="Концерт ещё не загружен")
-    return videos[0]
-
-
-class PublicTokenSearchReq(BaseModel):
-    token: Optional[str] = None
-    tokens: Optional[List[str]] = None
-    threshold: float = 0.38
-    group_episodes: bool = True
-    group_gap_sec: float = 6.0
-    sort_by: str = "similarity"
-
-
-def _run_public_embedding_search(
-    video: Dict[str, Any],
-    embeddings: List[np.ndarray],
-    threshold: float = 0.38,
-    group_episodes: bool = True,
-    group_gap_sec: float = 6.0,
-    sort_by: str = "similarity",
-) -> Dict[str, Any]:
-    threshold = max(0.25, min(0.80, float(threshold)))
-    raw_matches = db.search_embeddings(
-        video_id=video["id"],
-        query_embeddings=embeddings,
-        threshold=threshold,
-        min_det_score=0.45,
-        limit=250,
-    )
-    if group_episodes:
-        results = _group_matches_into_episodes(
-            raw_matches, gap_sec=group_gap_sec, sort_by=sort_by
-        )
-    else:
-        results = (
-            sorted(raw_matches, key=lambda x: x["timestamp_sec"])
-            if sort_by == "time"
-            else raw_matches
-        )
-    return {
-        "total_raw": len(raw_matches),
-        "grouped": group_episodes,
-        "results": results,
-    }
-
-
-def _register_public_routes(target_app: FastAPI, is_root_public: bool = False):
-    @target_app.get("/api/public/info")
-    def public_info():
-        video = _get_public_video()
-        return {
-            "title": video["title"],
-            "youtube_url": video.get("youtube_url", ""),
-            "duration": video["duration"],
-            "width": video["width"],
-            "height": video["height"],
-            "total_faces": video["total_faces"],
-            "last_scanned_sec": video["last_scanned_sec"],
-        }
-
-    @target_app.post("/api/public/extract-faces")
-    async def public_extract_faces(files: List[UploadFile] = File(...)):
-        _cleanup_public_cache()
-        if not files:
-            raise HTTPException(status_code=400, detail="Выберите хотя бы одно фото")
-        if len(files) > 3:
-            raise HTTPException(status_code=400, detail="Можно загрузить максимум 3 фото")
-
-        now = time.time()
-        slots = []
-        errors = []
-
-        for f_upload in files:
-            raw = await f_upload.read()
-            if len(raw) > 15 * 1024 * 1024:
-                errors.append(f"{f_upload.filename}: файл больше 15 МБ")
-                continue
-
-            arr = np.frombuffer(raw, dtype=np.uint8)
-            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-            if img is None:
-                errors.append(f"{f_upload.filename}: не удалось прочитать изображение")
-                continue
-
-            h, w = img.shape[:2]
-            if max(h, w) > 2000:
-                scale = 2000.0 / max(h, w)
-                img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-
-            faces = engine.detect_and_embed(
-                img, input_size=640, score_thresh=0.35, tiled=False, min_face_px=16
-            )
-            if not faces:
-                errors.append(f"{f_upload.filename}: лицо не найдено")
-                continue
-
-            detected_faces = []
-            for idx, f in enumerate(faces[:8]):
-                token = uuid.uuid4().hex
-                _public_query_cache[token] = {"embedding": f.embedding, "ts": now}
-                crop = make_face_crop(img, f.bbox, pad=0.35, out_size=160)
-                _, cbuf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
-                crop_b64 = base64.b64encode(cbuf.tobytes()).decode("ascii")
-                detected_faces.append(
-                    {
-                        "token": token,
-                        "index": idx + 1,
-                        "crop_b64": f"data:image/jpeg;base64,{crop_b64}",
-                    }
-                )
-            slots.append(
-                {
-                    "id": uuid.uuid4().hex[:10],
-                    "filename": f_upload.filename or "photo.jpg",
-                    "active_token": detected_faces[0]["token"],
-                    "faces": detected_faces,
-                }
-            )
-
-        if not slots:
-            detail = "; ".join(errors) if errors else "На загруженных фото не удалось найти лица."
-            raise HTTPException(status_code=400, detail=detail)
-
-        return {"slots": slots, "warnings": errors}
-
-    @target_app.post("/api/public/search")
-    async def public_search_upload(
-        file: UploadFile = File(...),
-        threshold: float = Form(0.38),
-        group_episodes: bool = Form(True),
-        sort_by: str = Form("similarity"),
-    ):
-        _cleanup_public_cache()
-        video = _get_public_video()
-
-        raw = await file.read()
-        if len(raw) > 15 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Фото слишком большое (максимум 15 МБ)")
-
-        arr = np.frombuffer(raw, dtype=np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if img is None:
-            raise HTTPException(
-                status_code=400,
-                detail="Не удалось прочитать изображение. Попробуйте JPG или PNG.",
-            )
-
-        h, w = img.shape[:2]
-        if max(h, w) > 2000:
-            scale = 2000.0 / max(h, w)
-            img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-
-        faces = engine.detect_and_embed(
-            img, input_size=640, score_thresh=0.35, tiled=False, min_face_px=16
-        )
-        if not faces:
-            raise HTTPException(
-                status_code=400,
-                detail="На фото не удалось найти лицо. Попробуйте более чёткое селфи без сильных перекрытий.",
-            )
-
-        detected_faces = []
-        now = time.time()
-        for idx, f in enumerate(faces[:8]):
-            token = uuid.uuid4().hex
-            _public_query_cache[token] = {"embedding": f.embedding, "ts": now}
-            crop = make_face_crop(img, f.bbox, pad=0.35, out_size=160)
-            _, cbuf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
-            crop_b64 = base64.b64encode(cbuf.tobytes()).decode("ascii")
-            detected_faces.append(
-                {
-                    "token": token,
-                    "index": idx + 1,
-                    "crop_b64": f"data:image/jpeg;base64,{crop_b64}",
-                }
-            )
-
-        active_token = detected_faces[0]["token"]
-        search_res = _run_public_embedding_search(
-            video=video,
-            embeddings=[faces[0].embedding],
-            threshold=threshold,
-            group_episodes=group_episodes,
-            sort_by=sort_by,
-        )
-        return {
-            "detected_faces": detected_faces,
-            "active_token": active_token,
-            **search_res,
-        }
-
-    @target_app.post("/api/public/search-token")
-    def public_search_by_token(req: PublicTokenSearchReq):
-        _cleanup_public_cache()
-        token_list = list(req.tokens or [])
-        if req.token and req.token not in token_list:
-            token_list.insert(0, req.token)
-        token_list = token_list[:3]
-        if not token_list:
-            raise HTTPException(status_code=400, detail="Добавьте хотя бы одно фото для поиска")
-
-        now = time.time()
-        embs = []
-        for tok in token_list:
-            item = _public_query_cache.get(tok)
-            if item:
-                item["ts"] = now
-                embs.append(item["embedding"])
-
-        if not embs:
-            raise HTTPException(
-                status_code=404,
-                detail="Сессия поиска истекла — пожалуйста, загрузите фото ещё раз.",
-            )
-
-        video = _get_public_video()
-        search_res = _run_public_embedding_search(
-            video=video,
-            embeddings=embs,
-            threshold=req.threshold,
-            group_episodes=req.group_episodes,
-            group_gap_sec=req.group_gap_sec,
-            sort_by=req.sort_by,
-        )
-        return {"active_tokens": token_list, "photos_used": len(embs), **search_res}
-
-    @target_app.get("/api/public/frame")
-    def public_frame(
-        t: float = Query(..., ge=0),
-        bbox: Optional[str] = None,
-        download: bool = False,
-    ):
-        video = _get_public_video()
-        frame = extract_frame_bgr(video["path"], t, max_width=1920 if download else 1600)
-        if frame is None:
-            raise HTTPException(status_code=404, detail="Кадр не найден")
-
-        if bbox:
-            try:
-                x1, y1, x2, y2 = [int(v) for v in bbox.split(",")]
-                sx = frame.shape[1] / float(video["width"])
-                sy = frame.shape[0] / float(video["height"])
-                p1 = (int(x1 * sx), int(y1 * sy))
-                p2 = (int(x2 * sx), int(y2 * sy))
-                cv2.rectangle(frame, p1, p2, (236, 72, 153), 4)
-            except Exception:
-                pass
-
-        _, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90 if download else 85])
-        headers = {}
-        if download:
-            ts_int = int(t)
-            hh, rem = divmod(ts_int, 3600)
-            mm, ss = divmod(rem, 60)
-            headers["Content-Disposition"] = f'attachment; filename="concert_{hh:02d}-{mm:02d}-{ss:02d}.jpg"'
-        return Response(content=buf.tobytes(), media_type="image/jpeg", headers=headers)
-
-    @target_app.get("/api/public/video")
-    def public_video_stream(request: Request):
-        video = _get_public_video()
-        return stream_video(video["id"], request)
-
-    if is_root_public:
-        @target_app.get("/api/media/crops/{filename}")
-        def public_serve_crop(filename: str):
-            return serve_crop(filename)
-
-        target_app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-        @target_app.get("/")
-        def public_root():
-            return FileResponse(STATIC_DIR / "find.html")
-    else:
-        @target_app.get("/find")
-        def admin_find_page():
-            return FileResponse(STATIC_DIR / "find.html")
-
-
-_register_public_routes(app, is_root_public=False)
-
-# Strictly read-only public FastAPI app (for Cloudflare Tunnel on port 8766)
-public_app = FastAPI(title="Найди себя на концерте")
-_register_public_routes(public_app, is_root_public=True)
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

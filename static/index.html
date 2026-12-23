@@ -264,8 +264,15 @@
       <form id="videoSelectForm" class="stack-form">
         <label>
           <span>Путь к файлу видео</span>
-          <input type="text" id="videoPathInput" required />
+          <div class="inline-form compact">
+            <input type="text" id="videoPathInput" placeholder="/Users/.../concert.mp4" required />
+            <button type="button" id="btnBrowseVideo" class="btn btn-ghost">Обзор...</button>
+          </div>
         </label>
+        <div id="localVideosWrap" class="hidden">
+          <div class="video-meta" style="margin-bottom: 6px;">Найденные видео (Загрузки / Фильмы / Рабочий стол):</div>
+          <div id="localVideosList" style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto;"></div>
+        </div>
         <label>
           <span>Ссылка на YouTube (опционально, для быстрых переходов по таймкоду)</span>
           <input type="text" id="videoYtInput" placeholder="https://www.youtube.com/watch?v=..." />
